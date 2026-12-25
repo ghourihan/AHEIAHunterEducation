@@ -9,6 +9,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
+    <script src="questions.js"></script>
     <style>
         /* Custom font and base styles */
         body {
@@ -97,6 +98,14 @@
             overflow-wrap: break-word;
             word-wrap: break-word; /* legacy */
         }
+        /* Feedback box: readable width, scrolls if the explanation is long */
+        #feedback-message {
+            width: min(92vw, 560px);
+            max-height: 88vh;
+            overflow-y: auto;
+        }
+        .feedback-section { margin-top: 0.6rem; font-size: 1rem; font-weight: 500; line-height: 1.45; }
+        .feedback-label { display: block; font-weight: 800; }
     </style>
 </head>
 <body class="min-h-screen flex items-center justify-center p-4">
@@ -230,14 +239,16 @@
 
     <div id="feedback-message" role="alert" tabindex="-1" class="p-4 rounded-xl shadow-2xl transition-all border-4 border-white backdrop-blur-sm" aria-live="polite">
         <div class="flex items-center justify-center">
-            <span id="feedback-icon" class="text-4xl mr-3" aria-hidden="true"></span>
-            <span id="feedback-text" class="text-xl font-bold text-white"></span>
+            <span id="feedback-icon" class="text-2xl mr-2 self-start" aria-hidden="true"></span>
+            <div id="feedback-text" class="text-xl font-bold text-white"></div>
         </div>
+        <button id="feedback-next" onclick="nextQuestion()" class="mt-4 w-full py-2.5 bg-white text-gray-800 font-bold rounded-lg shadow-md hover:bg-gray-100">Next Question</button>
+        <button onclick="feedbackMessage.classList.remove('show')" class="mt-2 w-full py-1 text-white text-sm font-medium underline">Close and look at the question again</button>
     </div>
 
     <script>
         // --- QUIZ DATA ---
-        let masterQuestions = []; // This will be loaded from questions.json
+        let masterQuestions = []; // Loaded from questions.js
         let TOTAL_QUESTIONS = 0; // Will be set after loading
 
         // --- GAME STATE ---
@@ -254,8 +265,7 @@
             "✅ Nailed it!", "✅ Awesome!", "✅ You got it!", "✅ Exactly right!", "✅ Great job!",
         ];
         const incorrectMessages = [
-            "❌ Not quite!", "❌ Close, but try this:", "❌ That wasn't it. Here's the scoop:",
-            "❌ Good try! The correct answer is:", "❌ Oops! Remember this:",
+            "Not quite!", "Good try!", "That wasn't it.", "Oops, not this time!",
         ];
 
          // --- Hunting Tips Array ---
@@ -331,7 +341,26 @@
             }
         }
 
-        function showFeedback(explanation, type, milestoneMsg = "") {
+        // Turn **bold** and *italic* from the question file into real formatting
+        function formatText(text) {
+            return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>');
+        }
+
+        // Explanations often start with "Correct." - drop it, the heading already says so
+        function cleanExplanation(text) {
+            return text.replace(/^(Correct|Exactly|Excellent|Yes|False|That's right)[.!]\s+/, '');
+        }
+
+        // Keep "All of the above" as the last choice after shuffling
+        function shuffleAnswers(answers) {
+            shuffleArray(answers);
+            const i = answers.findIndex(a => /^all of the (above|answers)/i.test(a.text));
+            if (i !== -1) answers.push(answers.splice(i, 1)[0]);
+        }
+
+        // chosen = the answer picked, correct = the right answer
+        function showFeedback(chosen, correct, type, milestoneMsg = "") {
             let feedbackPrefix = "";
 
             if (type === 'correct') {
@@ -346,9 +375,16 @@
                 feedbackIcon.innerHTML = '❌';
             }
 
-            let htmlContent = `${feedbackPrefix} ${explanation}`.trim();
+            let htmlContent = `<div>${feedbackPrefix}</div>`;
+            if (type === 'correct') {
+                htmlContent += `<div class="feedback-section">${formatText(cleanExplanation(correct.explanation))}</div>`;
+            } else {
+                htmlContent += `
+                    <div class="feedback-section"><span class="feedback-label">Why "${formatText(chosen.text)}" is wrong:</span>${formatText(cleanExplanation(chosen.explanation))}</div>
+                    <div class="feedback-section"><span class="feedback-label">✅ Correct answer: ${formatText(correct.text)}</span>${formatText(cleanExplanation(correct.explanation))}</div>`;
+            }
             if (milestoneMsg) {
-                htmlContent += `<br><div class="milestone-text">${milestoneMsg}</div>`;
+                htmlContent += `<div class="milestone-text">${milestoneMsg}</div>`;
             }
 
             feedbackText.innerHTML = htmlContent;
@@ -465,10 +501,11 @@
             let shuffledAnswers = currentQuestion.answers;
             let currentCorrectIndex = -1;
 
+            let tries = 0;
             do {
-                shuffleArray(shuffledAnswers);
+                shuffleAnswers(shuffledAnswers);
                 currentCorrectIndex = shuffledAnswers.findIndex(answer => answer.isCorrect);
-            } while (currentQuestionIndex > 0 && lastCorrectAnswerIndex !== -1 && currentCorrectIndex === lastCorrectAnswerIndex);
+            } while (currentQuestionIndex > 0 && lastCorrectAnswerIndex !== -1 && currentCorrectIndex === lastCorrectAnswerIndex && ++tries < 20);
 
             lastCorrectAnswerIndex = currentCorrectIndex;
 
@@ -507,7 +544,7 @@
             isAnswerLocked = true;
 
             const allButtons = answerButtonsContainer.querySelectorAll('button');
-            let explanation = selectedAnswer.explanation;
+            const correctAnswer = currentQuizSet[currentQuestionIndex].answers.find(a => a.isCorrect);
             let feedbackType = 'incorrect';
             let milestoneMessage = "";
 
@@ -539,7 +576,7 @@
                 }
             }
 
-            showFeedback(explanation, feedbackType, milestoneMessage);
+            showFeedback(selectedAnswer, correctAnswer, feedbackType, milestoneMessage);
 
             allButtons.forEach(btn => btn.disabled = true);
 
@@ -568,7 +605,8 @@
              // Uses the length of the current quiz set
              finalScore.textContent = `You scored ${score} out of ${currentQuizSet.length}!`;
 
-             const isNewHighScore = saveHighScore(score);
+             // Only the full quiz counts toward the high score
+             const isNewHighScore = currentQuizSet.length === TOTAL_QUESTIONS && saveHighScore(score);
              const currentHighScore = getHighScore();
              
              // Only show high score logic if this was the main quiz (TOTAL_QUESTIONS), 
@@ -650,8 +688,7 @@
 
         function reviewWrongAnswers() {
             if (incorrectlyAnsweredIndices.length === 0) {
-                showFeedback("🥳 You got everything right! No mistakes to review.", 'correct');
-                 setTimeout(() => { goBackToLaunch(); }, 2000);
+                goBackToLaunch();
                 return;
             }
             const reviewQuestions = incorrectlyAnsweredIndices.map(index => masterQuestions[index]);
@@ -667,11 +704,11 @@
                 allButtons.forEach(btn => btn.disabled = true);
                 tipDisplay.textContent = "Loading questions, please wait...";
 
-                const response = await fetch('questions.json');
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
+                // questions.js is loaded at the top of this page, so opening the file by double-clicking works too
+                if (!window.HUNTER_QUESTIONS) {
+                    throw new Error("questions.js did not load");
                 }
-                masterQuestions = await response.json();
+                masterQuestions = window.HUNTER_QUESTIONS;
                 TOTAL_QUESTIONS = masterQuestions.length;
 
                 // Re-enable buttons and show normal view
@@ -685,8 +722,8 @@
                 launchScreen.innerHTML = `
                     <div class="p-4 bg-red-100 border border-red-400 text-red-700 rounded-lg">
                         <h1 class="text-2xl font-bold text-red-800 mb-2">Error Loading Quiz</h1>
-                        <p class="text-md mb-4">Could not load quiz questions from 'questions.json'.</p>
-                        <p class="text-sm font-medium">Please make sure the 'questions.json' file is in the same directory as this HTML file. You may need to refresh the page.</p>
+                        <p class="text-md mb-4">Could not load quiz questions from 'questions.js'.</p>
+                        <p class="text-sm font-medium">Please make sure the 'questions.js' file is in the same directory as this HTML file. You may need to refresh the page.</p>
                     </div>
                 `;
             }
